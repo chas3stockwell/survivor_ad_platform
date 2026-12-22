@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Survivor Ad Platform — Break Timing & Pod Auction</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="torch" aria-hidden="true"></span>
+        <div>
+          <p class="eyebrow">Streaming ad decisioning</p>
+          <h1>Survivor Ad Platform</h1>
+        </div>
+      </div>
+      <div class="top-controls">
+        <label>
+          Episode
+          <select id="episodeSelect"></select>
+        </label>
+        <label>
+          Policy
+          <select id="policySelect">
+            <option value="balanced">Balanced</option>
+            <option value="max_yield">Max Yield</option>
+            <option value="viewer_first">Viewer-First</option>
+            <option value="custom">Custom</option>
+          </select>
+        </label>
+        <button id="runSimBtn" class="primary">Run simulation</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="panel hero">
+        <div class="hero-copy">
+          <p id="episodeLogline" class="logline">Loading episode…</p>
+          <p class="hint">
+            Bidders learn <em>when</em> to bid from SCTE-35 break cues and
+            <em>what duration</em> to bid from OpenRTB <code>imp.video.poddur</code>
+            plus <code>ext.survivor</code> phase, tension, and recommended durations.
+          </p>
+        </div>
+        <div class="transport">
+          <button id="playBtn">Play</button>
+          <label>
+            Speed
+            <select id="speedSelect">
+              <option value="1">1x</option>
+              <option value="2">2x</option>
+              <option value="5" selected>5x</option>
+              <option value="10">10x</option>
+              <option value="20">20x</option>
+            </select>
+          </label>
+          <span id="clockLabel" class="clock">00:00 / 00:00</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Episode timeline</h2>
+          <p>Phase bands, protected lockouts, and duration-labeled break pins</p>
+        </div>
+        <div id="phaseLegend" class="legend"></div>
+        <div class="timeline-wrap">
+          <div id="timeline" class="timeline"></div>
+          <input id="scrubber" type="range" min="0" max="2520" value="0" />
+        </div>
+        <div id="nowBeat" class="now-beat"></div>
+      </section>
+
+      <section class="charts-grid">
+        <article class="panel chart-card">
+          <h3>Narrative tension</h3>
+          <canvas id="chartTension" width="640" height="180"></canvas>
+        </article>
+        <article class="panel chart-card">
+          <h3>Viewer churn risk</h3>
+          <canvas id="chartChurn" width="640" height="180"></canvas>
+        </article>
+        <article class="panel chart-card">
+          <h3>Break fatigue</h3>
+          <canvas id="chartFatigue" width="640" height="180"></canvas>
+        </article>
+        <article class="panel chart-card">
+          <h3>Clearing eCPM & pod duration</h3>
+          <canvas id="chartEcpm" width="640" height="180"></canvas>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Policy comparison</h2>
+          <p>Same episode, three decisioning policies, optional PM overrides</p>
+        </div>
+        <div class="sliders">
+          <label>Yield weight <input id="ovYield" type="range" min="0.2" max="2.2" step="0.05" value="1" /><span id="ovYieldVal">1.00</span></label>
+          <label>Churn penalty <input id="ovChurn" type="range" min="0.1" max="2.5" step="0.05" value="0.95" /><span id="ovChurnVal">0.95</span></label>
+          <label>Max pod duration <input id="ovPod" type="range" min="30" max="120" step="15" value="90" /><span id="ovPodVal">90s</span></label>
+          <label>Min spacing <input id="ovSpace" type="range" min="120" max="720" step="30" value="300" /><span id="ovSpaceVal">300s</span></label>
+          <label>Lockout strictness <input id="ovLock" type="range" min="0" max="1" step="0.05" value="0.88" /><span id="ovLockVal">0.88</span></label>
+          <label class="check"><input id="applyOverrides" type="checkbox" /> Apply slider overrides to comparison</label>
+          <button id="compareBtn">Compare policies</button>
+        </div>
+        <div id="kpiRow" class="kpi-row"></div>
+        <div id="compareGrid" class="compare-grid"></div>
+      </section>
+
+      <section class="split">
+        <article class="panel">
+          <div class="panel-head">
+            <h2>Break & bidder inspector</h2>
+            <p>Click a break pin or a row to inspect the auction</p>
+          </div>
+          <div id="breakList" class="break-list"></div>
+          <div id="inspector" class="inspector empty">Select a triggered break to inspect the packed pod, DSP waterfall, OpenRTB request, and latency.</div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <h2>Skipped cues</h2>
+            <p>Lockouts, cooldowns, fatigue, and yield-vs-churn rejects</p>
+          </div>
+          <div id="skippedList" class="skipped-list"></div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Live bidder playground</h2>
+          <p>POST <code>/api/v1/auction/bid</code> — watch DSPs react to phase, tension, and pod duration</p>
+        </div>
+        <form id="playgroundForm" class="playground">
+          <label>Phase
+            <select id="pgPhase">
+              <option value="cold_open">Cold Open</option>
+              <option value="camp_life">Camp Life & Alliances</option>
+              <option value="reward_challenge">Reward Challenge</option>
+              <option value="idol_hunt">Idol Hunt / Advantage Play</option>
+              <option value="immunity_challenge">Immunity Challenge</option>
+              <option value="pre_tribal" selected>Pre-Tribal Scramble</option>
+              <option value="tribal_council">Tribal Council</option>
+              <option value="vote_reveal">Vote Reveal / Torch Snuff</option>
+            </select>
+          </label>
+          <label>Tension <input id="pgTension" type="range" min="0" max="1" step="0.01" value="0.82" /><span id="pgTensionVal">0.82</span></label>
+          <label>Churn risk <input id="pgChurn" type="range" min="0" max="1" step="0.01" value="0.28" /><span id="pgChurnVal">0.28</span></label>
+          <label>Attention <input id="pgAttention" type="range" min="0" max="1" step="0.01" value="0.86" /><span id="pgAttentionVal">0.86</span></label>
+          <label>Fatigue <input id="pgFatigue" type="range" min="0" max="1" step="0.01" value="0.16" /><span id="pgFatigueVal">0.16</span></label>
+          <label>Pod duration
+            <select id="pgPod">
+              <option>30</option>
+              <option>45</option>
+              <option selected>60</option>
+              <option>90</option>
+              <option>120</option>
+            </select>
+          </label>
+          <button type="submit" class="primary">Run live auction</button>
+        </form>
+        <div id="playgroundResult" class="inspector empty">Run an auction to see bidder behavior for this Survivor moment.</div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>DSP bidder roster</h2>
+          <p>Creative durations, frequency caps, pacing curves, and category rules</p>
+        </div>
+        <div id="bidderTable" class="table-wrap"></div>
+      </section>
+    </main>
+
+    <footer>
+      Sample Survivor-style episode timelines for ad-tech demonstration. Not affiliated with CBS or Survivor.
+    </footer>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

@@ -43,6 +43,7 @@ const state = {
   playing: false,
   lastTick: 0,
   selectedBreakId: null,
+  timelineBuilt: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -138,18 +139,24 @@ async function runSimulation() {
   const policy = $("policySelect").value;
   const body = { episode_id: episodeId, policy };
   if (policy === "custom") body.overrides = overridesFromSliders();
-  const [episode, sim] = await Promise.all([
-    api(`/api/v1/episodes/${episodeId}`),
-    api("/api/v1/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  ]);
+  const sim = await api("/api/v1/simulate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const episode = {
+    episode_id: sim.episode_id,
+    title: sim.episode_title,
+    season_episode: state.episodes.find((ep) => ep.episode_id === sim.episode_id)?.season_episode || "",
+    duration_sec: sim.duration_sec,
+    logline: state.episodes.find((ep) => ep.episode_id === sim.episode_id)?.logline || "",
+    beats: sim.beats,
+  };
   state.episode = episode;
   state.sim = sim;
   state.t = 0;
   state.selectedBreakId = sim.breaks[0]?.break_id || null;
+  state.timelineBuilt = false;
   $("episodeLogline").textContent = `${episode.season_episode} · ${episode.title} — ${episode.logline}`;
   $("scrubber").max = String(episode.duration_sec);
   $("scrubber").value = "0";
@@ -196,39 +203,43 @@ function renderTimeline() {
   const sim = state.sim;
   if (!ep || !sim) return;
   const dur = ep.duration_sec;
-  const bands = ep.beats
-    .map((b) => {
-      const left = (b.start_sec / dur) * 100;
-      const width = ((b.end_sec - b.start_sec) / dur) * 100;
-      return `<div class="band" title="${escapeHtml(b.phase_label)}" style="left:${left}%;width:${width}%;background:${PHASE_COLORS[b.phase]}"></div>`;
-    })
-    .join("");
-  const locks = ep.beats
-    .filter((b) => b.protected_moment)
-    .map((b) => {
-      const left = (b.start_sec / dur) * 100;
-      const width = ((b.end_sec - b.start_sec) / dur) * 100;
-      return `<div class="lockout" title="${escapeHtml(b.lockout_reason || b.title)}" style="left:${left}%;width:${width}%"></div>`;
-    })
-    .join("");
-  const pins = sim.breaks
-    .map((br) => {
-      const left = Math.min(97.2, Math.max(2.8, (br.timestamp_sec / dur) * 100));
-      return `<button class="pin" data-break="${escapeHtml(br.break_id)}" style="left:${left}%">${br.pod_duration_sec}s</button>`;
-    })
-    .join("");
-  const head = `<div class="playhead" style="left:${(state.t / dur) * 100}%"></div>`;
-  $("timeline").innerHTML = bands + locks + pins + head;
-  $("timeline").querySelectorAll(".pin").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      state.selectedBreakId = btn.dataset.break;
-      const br = sim.breaks.find((x) => x.break_id === state.selectedBreakId);
-      if (br) seek(br.timestamp_sec);
-      renderBreakList();
-      renderInspector();
+  if (!state.timelineBuilt) {
+    const bands = ep.beats
+      .map((b) => {
+        const left = (b.start_sec / dur) * 100;
+        const width = ((b.end_sec - b.start_sec) / dur) * 100;
+        return `<div class="band" title="${escapeHtml(b.phase_label)}" style="left:${left}%;width:${width}%;background:${PHASE_COLORS[b.phase]}"></div>`;
+      })
+      .join("");
+    const locks = ep.beats
+      .filter((b) => b.protected_moment)
+      .map((b) => {
+        const left = (b.start_sec / dur) * 100;
+        const width = ((b.end_sec - b.start_sec) / dur) * 100;
+        return `<div class="lockout" title="${escapeHtml(b.lockout_reason || b.title)}" style="left:${left}%;width:${width}%"></div>`;
+      })
+      .join("");
+    const pins = sim.breaks
+      .map((br) => {
+        const left = Math.min(97.2, Math.max(2.8, (br.timestamp_sec / dur) * 100));
+        return `<button class="pin" data-break="${escapeHtml(br.break_id)}" style="left:${left}%">${br.pod_duration_sec}s</button>`;
+      })
+      .join("");
+    $("timeline").innerHTML = `${bands}${locks}${pins}<div class="playhead" id="playhead"></div>`;
+    $("timeline").querySelectorAll(".pin").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.selectedBreakId = btn.dataset.break;
+        const br = sim.breaks.find((x) => x.break_id === state.selectedBreakId);
+        if (br) seek(br.timestamp_sec);
+        renderBreakList();
+        renderInspector();
+      });
     });
-  });
+    state.timelineBuilt = true;
+  }
+  const head = $("playhead");
+  if (head) head.style.left = `${(state.t / dur) * 100}%`;
 }
 
 function currentBeat() {
@@ -251,11 +262,24 @@ function seriesFromTimeline(key) {
   return (state.sim?.timeline || []).map((p) => ({ t: p.t, v: p[key] }));
 }
 
+function sizeCanvas(canvas) {
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const cssW = canvas.clientWidth || 640;
+  const cssH = canvas.clientHeight || 180;
+  const w = Math.round(cssW * dpr);
+  const h = Math.round(cssH * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: cssW, h: cssH };
+}
+
 function drawChart(canvasId, series, color, yMax, markers) {
   const canvas = $(canvasId);
-  const ctx = canvas.getContext("2d");
-  const w = canvas.width;
-  const h = canvas.height;
+  const { ctx, w, h } = sizeCanvas(canvas);
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = "#0e1217";
   ctx.fillRect(0, 0, w, h);
@@ -484,6 +508,22 @@ function seek(t) {
   renderCharts();
 }
 
+function renderModelMetrics(metrics) {
+  const cards = [
+    ["Holdout Brier", metrics.completion_brier.toFixed(4)],
+    ["Legacy Brier", metrics.completion_legacy_brier.toFixed(4)],
+    ["Holdout ECE", metrics.completion_ece.toFixed(4)],
+    ["Legacy ECE", metrics.completion_legacy_ece.toFixed(4)],
+    ["Completion MAE", metrics.completion_mae.toFixed(4)],
+    ["Churn MAE", metrics.churn_mae.toFixed(4)],
+    ["Train rows", String(metrics.train_rows)],
+    ["Holdout rows", String(metrics.holdout_rows)],
+  ];
+  $("modelMetrics").innerHTML = cards
+    .map(([label, value]) => `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div></div>`)
+    .join("");
+}
+
 function updateClock() {
   const dur = state.episode?.duration_sec || 0;
   $("clockLabel").textContent = `${fmtTime(state.t)} / ${fmtTime(dur)}`;
@@ -554,8 +594,11 @@ async function boot() {
   bindUi();
   syncSliderLabels();
   await loadEpisodes();
-  await loadBidders();
-  await runSimulation();
+  await Promise.all([
+    loadBidders(),
+    api("/api/v1/model").then(renderModelMetrics),
+    runSimulation(),
+  ]);
   await runCompare();
   requestAnimationFrame(tick);
 }

@@ -1,6 +1,6 @@
 [project]
 name = "survivor-ad-platform"
-version = "1.0.0"
+version = "1.1.0"
 description = "Survivor-themed streaming ad-decisioning and pod-duration platform"
 requires-python = ">=3.12"
 readme = "README.md"

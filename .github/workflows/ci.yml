@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -21,3 +23,5 @@ jobs:
         run: ruff check app tests
       - name: Run pytest
         run: pytest
+      - name: ML holdout sanity
+        run: python -c "from app.engine.model import model_metrics; m=model_metrics(); assert m['completion_brier'] < m['completion_legacy_brier']; assert m['completion_ece'] < 0.08; print(m)"

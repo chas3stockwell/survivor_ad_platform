@@ -88,6 +88,8 @@ Duration policy of thumb used by the optimizer:
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/health` | Liveness |
+| `GET` | `/ready` | Readiness (model warmup) |
+| `GET` | `/api/v1/model` | Holdout calibration metrics |
 | `GET` | `/docs` | OpenAPI |
 | `GET` | `/` | Command-center UI |
 | `GET` | `/api/v1/episodes` | Episode catalog |
@@ -139,6 +141,7 @@ Open [http://localhost:8080](http://localhost:8080) for the dashboard and [http:
 ```bash
 ruff check app tests
 pytest
+python scripts/bench.py
 ```
 
 ## Docker
@@ -179,7 +182,8 @@ app/
   catalog.py           Episode timelines and DSP roster
   engine/timing.py     Break trigger + pod duration
   engine/auction.py    Retrieval, scoring, auction, telemetry
-  engine/packing.py    Knapsack pod packing + competitive separation
+  engine/packing.py    Sparse knapsack pod packing + competitive separation
+  engine/model.py      Calibrated completion/churn models + holdout metrics
   static/              Command-center UI
 tests/                 pytest coverage for timing, packing, auction, API
 ```

@@ -7,6 +7,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from app.catalog import BIDDERS
+from app.engine.model import predict_completion
 from app.engine.packing import PackCandidate, competitive_separation_ok, pack_pod
 from app.models import (
     AuctionResult,
@@ -35,6 +36,7 @@ class AuctionContext:
     bidfloor: float | None = None
     timestamp_sec: int = 0
     episode_duration_sec: int = 2520
+    completion_rate: float | None = None
 
 
 @dataclass
@@ -48,15 +50,15 @@ class SessionState:
 
 
 def predicted_completion_rate(ctx: AuctionContext) -> float:
-    duration_penalty = 0.0016 * ctx.pod_duration_sec
-    raw = (
-        0.58
-        + 0.32 * ctx.attention_index
-        - 0.22 * ctx.viewer_churn_risk
-        - 0.14 * ctx.break_fatigue
-        - duration_penalty
+    return predict_completion(
+        attention_index=ctx.attention_index,
+        viewer_churn_risk=ctx.viewer_churn_risk,
+        break_fatigue=ctx.break_fatigue,
+        tension_score=ctx.tension_score,
+        pod_duration_sec=ctx.pod_duration_sec,
+        episode_phase=ctx.episode_phase,
+        cliffhanger_type=ctx.cliffhanger_type,
     )
-    return round(max(0.35, min(0.99, raw)), 4)
 
 
 def recommended_durations(ctx: AuctionContext) -> list[int]:
@@ -64,8 +66,6 @@ def recommended_durations(ctx: AuctionContext) -> list[int]:
         return [15, 30]
     if ctx.pod_duration_sec <= 45:
         return [15, 30]
-    if ctx.episode_phase in {"camp_life", "reward_challenge"}:
-        return [15, 30, 60]
     return [15, 30, 60]
 
 
@@ -179,7 +179,7 @@ def _score_creative(
     attention_boost = 0.72 + 0.55 * ctx.attention_index
     context_boost = _context_boost(bidder, ctx)
     fatigue_w = 1.0 - 0.22 * ctx.break_fatigue
-    completion = predicted_completion_rate(ctx)
+    completion = ctx.completion_rate if ctx.completion_rate is not None else predicted_completion_rate(ctx)
     raw = bidder.base_cpm * phase_w * tension_w * duration_w * completion
     adjusted = raw * attention_boost * context_boost * fatigue_w * pacing
     return round(raw, 4), round(adjusted, 4), round(attention_boost, 4)
@@ -200,6 +200,8 @@ def run_auction(ctx: AuctionContext, state: SessionState | None = None) -> Aucti
     state = state or SessionState()
     t0 = time.perf_counter()
     auction_id = uuid.uuid4().hex[:12]
+    if ctx.completion_rate is None:
+        ctx.completion_rate = predicted_completion_rate(ctx)
     floor = dynamic_floor(ctx)
     bid_request = build_bid_request(ctx, auction_id, floor)
     video = bid_request["imp"][0]["video"]

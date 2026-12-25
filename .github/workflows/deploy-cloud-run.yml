@@ -59,4 +59,6 @@ jobs:
             --memory=512Mi \
             --min-instances=0 \
             --max-instances=4 \
-            --timeout=60
+            --timeout=60 \
+            --cpu-boost \
+            --concurrency=40

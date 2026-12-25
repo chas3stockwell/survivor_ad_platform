@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from app.catalog import get_episode
 from app.engine.auction import AuctionContext, SessionState, run_auction
+from app.engine.model import predict_break_churn_drop
 from app.engine.policies import PolicyParams, resolve_policy
-from app.engine.timing import collect_skipped_and_triggers, decay_fatigue
+from app.engine.timing import bump_fatigue, collect_skipped_and_triggers, decay_fatigue
 from app.models import (
     BreakDecision,
     CompareResult,
@@ -32,9 +33,15 @@ def _percentile(values: list[float], pct: float) -> float:
 def _retention(breaks: list[BreakDecision]) -> tuple[float, float]:
     retention = 100.0
     for br in breaks:
-        drop = br.viewer_churn_risk * (br.pod_duration_sec / 90.0) * 3.4
-        drop += 0.35 * (br.pod_duration_sec / 60.0)
-        drop += 0.8 * br.break_fatigue
+        drop = 100.0 * predict_break_churn_drop(
+            attention_index=br.attention_index,
+            viewer_churn_risk=br.viewer_churn_risk,
+            break_fatigue=br.break_fatigue,
+            tension_score=br.narrative_tension,
+            pod_duration_sec=br.pod_duration_sec,
+            episode_phase=br.phase,
+            cliffhanger_type=br.cliffhanger_type,
+        )
         retention -= drop
     retention = max(55.0, min(99.5, retention))
     return round(retention, 2), round(100.0 - retention, 2)
@@ -115,7 +122,7 @@ def simulate_episode(
         )
         last_t = beat.end_sec
         if point_break:
-            fatigue = min(1.0, fatigue + 0.16 + point_break.pod_duration_sec / 420.0)
+            fatigue = bump_fatigue(fatigue, point_break.pod_duration_sec)
 
     total_revenue = sum(br.auction.revenue_usd for br in breaks)
     total_ad_seconds = sum(br.pod_duration_sec for br in breaks)
